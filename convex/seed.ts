@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internalMutation, type MutationCtx } from "./_generated/server";
 import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
+import { revokeAllSessionsForUser } from "./lib/sessions";
 import { DEFAULT_MIN_PASSWORD_LENGTH } from "@convex-dev/auth/methods/username-password";
 
 /**
@@ -527,6 +528,8 @@ export const clearSeed = internalMutation({
         .take(1000)) await remove(row._id);
     }
     for (const userId of seedUsers) {
+      // End any open sessions before the account disappears.
+      await revokeAllSessionsForUser(ctx, userId);
       // Free the email-as-username so a fresh seed can reuse it.
       await ctx.runMutation(components.authUsername.public.deleteUsername, {
         userId,

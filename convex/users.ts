@@ -6,6 +6,7 @@ import { requireRole, requireUser } from "./lib/permissions";
 import { logAudit } from "./lib/audit";
 import { notify } from "./lib/notify";
 import { components } from "./_generated/api";
+import { revokeAllSessionsForUser } from "./lib/sessions";
 import { DEFAULT_MIN_PASSWORD_LENGTH } from "@convex-dev/auth/methods/username-password";
 
 const passwordErrorMessages: Record<string, string> = {
@@ -271,12 +272,22 @@ export const updateUser = mutation({
     }
     await ctx.db.patch(id, { ...updates, name, email });
 
+    // Suspension takes effect immediately on every device.
+    let revokedSessions = 0;
+    if (user.isActive && !updates.isActive) {
+      revokedSessions = (await revokeAllSessionsForUser(ctx, id)).length;
+    }
+
     const changes: string[] = [];
     if (user.role !== updates.role) {
       changes.push(`role ${user.role} → ${updates.role}`);
     }
     if (user.isActive !== updates.isActive) {
-      changes.push(updates.isActive ? "access restored" : "access suspended");
+      changes.push(
+        updates.isActive
+          ? "access restored"
+          : `access suspended; ${revokedSessions} session(s) signed out`,
+      );
     }
     if (user.name !== name) {
       changes.push("name changed");

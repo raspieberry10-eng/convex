@@ -68,3 +68,36 @@ export function formatRelative(timestamp: number, now: number) {
   if (hours < 24) return `${hours} h ago`;
   return formatMessageDate(timestamp);
 }
+
+/** "Chrome on Windows"-style label from a user agent string. */
+export function describeDevice(userAgent: string | null) {
+  if (!userAgent) {
+    return "Unknown device";
+  }
+  const browser = /Edg\//.test(userAgent)
+    ? "Edge"
+    : /OPR\//.test(userAgent)
+      ? "Opera"
+      : /Firefox\//.test(userAgent)
+        ? "Firefox"
+        : /Chrome\//.test(userAgent)
+          ? "Chrome"
+          : /Safari\//.test(userAgent)
+            ? "Safari"
+            : "Browser";
+  const os = /Windows/.test(userAgent)
+    ? "Windows"
+    : /Android/.test(userAgent)
+      ? "Android"
+      : /iPhone|iPad|iPod/.test(userAgent)
+        ? "iOS"
+        : /Mac OS X/.test(userAgent)
+          ? "macOS"
+          : /Linux/.test(userAgent)
+            ? "Linux"
+            : "unknown OS";
+  return `${browser} on ${os}`;
+}
+
+/** Set before an idle sign-out so the sign-in screen can explain it. */
+export const IDLE_NOTICE_KEY = "careflow:idleSignOut";

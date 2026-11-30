@@ -6,6 +6,7 @@ import { formatAppointmentDate } from "../lib/ui";
 const entityFilters = [
   ["all", "All"],
   ["user", "Accounts"],
+  ["session", "Sessions"],
   ["appointment", "Appointments"],
   ["assignment", "Assignments"],
   ["medical_record", "Records"],

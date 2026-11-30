@@ -167,6 +167,18 @@ export default defineSchema({
     .index("by_actorId_and_createdAt", ["actorId", "createdAt"])
     .index("by_patientId_and_createdAt", ["patientId", "createdAt"]),
 
+  // Which browser/device each auth session belongs to. The auth component owns
+  // the sessions themselves; this only adds a human-readable label.
+  sessionDevices: defineTable({
+    sessionId: v.string(),
+    userId: v.id("users"),
+    userAgent: v.string(),
+    createdAt: v.number(),
+  })
+    .index("by_sessionId", ["sessionId"])
+    .index("by_userId", ["userId"])
+    .index("by_createdAt", ["createdAt"]),
+
   appSettings: defineTable({
     key: v.literal("adminBootstrap"),
     claimedBy: v.id("users"),

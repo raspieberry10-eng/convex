@@ -10,4 +10,11 @@ crons.interval(
   {},
 );
 
+crons.interval(
+  "purge expired session device labels",
+  { hours: 6 },
+  internal.sessions.purgeExpiredDevices,
+  {},
+);
+
 export default crons;

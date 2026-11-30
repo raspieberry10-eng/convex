@@ -10,6 +10,7 @@ export type AuditEntityType =
   | "prescription"
   | "message"
   | "assignment"
+  | "session"
   | "system";
 
 /**

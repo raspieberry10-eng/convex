@@ -20,6 +20,7 @@ import {
   formatAppointmentDate,
   formatMessageDate,
   toLocalDateTimeInput,
+  IDLE_NOTICE_KEY,
 } from "./lib/ui";
 import { ProfileEditor } from "./features/ProfileEditor";
 import { RecordsPanel } from "./features/RecordsPanel";
@@ -30,6 +31,8 @@ import { CreateAccountForm } from "./features/CreateAccountForm";
 import { ChangePasswordForm } from "./features/ChangePasswordForm";
 import { AssignmentsPanel } from "./features/AssignmentsPanel";
 import { MyDoctorsList, MyPatientsPanel } from "./features/MyPatientsPanel";
+import { MySessions, UserSessionsAdmin } from "./features/SessionsPanel";
+import { IdleSignOut } from "./features/IdleSignOut";
 
 type AppRole = "admin" | "doctor" | "patient";
 type AppointmentStatus = "scheduled" | "completed" | "cancelled";
@@ -207,6 +210,15 @@ function SignInScreen() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [idleNotice] = useState(() => {
+    try {
+      const flagged = window.sessionStorage.getItem(IDLE_NOTICE_KEY) === "1";
+      window.sessionStorage.removeItem(IDLE_NOTICE_KEY);
+      return flagged;
+    } catch {
+      return false;
+    }
+  });
   const pending = signInPending || signUpPending;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -214,9 +226,14 @@ function SignInScreen() {
     setError("");
 
     if (mode === "signIn") {
-      const result = await signIn({ username: username.trim(), password });
-      if (result.status !== "complete") {
-        setError(authErrorMessage(result.userError.error));
+      try {
+        const result = await signIn({ username: username.trim(), password });
+        if (result.status !== "complete") {
+          setError(authErrorMessage(result.userError.error));
+        }
+      } catch (signInError) {
+        // The server rejects sign-ins for suspended accounts.
+        setError(actionErrorMessage(signInError, "Sign-in failed. Please try again."));
       }
       return;
     }
@@ -261,6 +278,11 @@ function SignInScreen() {
             ? "Sign in with your email or existing username."
             : "New accounts start with patient access. An administrator can assign other roles."}
         </p>
+        {idleNotice && mode === "signIn" && (
+          <p className="form-message success-message" role="status">
+            You were signed out after a period of inactivity.
+          </p>
+        )}
         <form className="user-form" onSubmit={handleSubmit}>
           {mode === "signUp" ? (
             <>
@@ -437,6 +459,9 @@ function Dashboard() {
     isActive ? {} : "skip",
   );
   const recordAccess = useMutation(api.auditLogs.recordAccess);
+  const registerCurrentDevice = useMutation(
+    api.sessions.registerCurrentDevice,
+  );
   const bootstrapStatus = useQuery(
     api.users.getBootstrapStatus,
     isActive ? {} : "skip",
@@ -478,6 +503,12 @@ function Dashboard() {
   const [bootstrapToken, setBootstrapToken] = useState("");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
+  useEffect(() => {
+    if (isActive) {
+      registerCurrentDevice({ userAgent: navigator.userAgent }).catch(() => {});
+    }
+  }, [isActive, registerCurrentDevice]);
 
   // Admin review of private messages is logged each time the view opens.
   useEffect(() => {
@@ -798,6 +829,7 @@ function Dashboard() {
 
   return (
     <div className="app">
+      <IdleSignOut role={currentUser.role} />
       <header className="app-header">
         <div>
           <p className="eyebrow">CAREFLOW · WORKSPACE</p>
@@ -1336,6 +1368,15 @@ function Dashboard() {
                     <ProfileEditor userId={editingUserId} />
                   </div>
                 )}
+              {editingUserId && editingUserId !== currentUser._id && (
+                <div className="nested-profile">
+                  <UserSessionsAdmin
+                    userId={editingUserId}
+                    userName={name || "this user"}
+                    now={now}
+                  />
+                </div>
+              )}
             </section>
 
             <section className="users-section" aria-labelledby="users-heading">
@@ -1459,6 +1500,9 @@ function Dashboard() {
               )}
               <div className="nested-profile">
                 <ChangePasswordForm />
+              </div>
+              <div className="nested-profile">
+                <MySessions now={now} />
               </div>
             </section>
             <section className="users-section">

@@ -1167,3 +1167,48 @@
 .allergy-alert {
   color: #b42318;
 }
+
+/* ---- Sessions ---- */
+
+.session-current {
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+.session-revoke-form {
+  margin-top: 14px;
+}
+
+.session-list {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  color: var(--text-h);
+  font-size: 14px;
+}
+
+.idle-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(8, 6, 13, 0.55);
+}
+
+.idle-dialog {
+  width: min(420px, 100%);
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+
+.idle-dialog h2 {
+  margin: 0 0 8px;
+}
+
+.idle-dialog p {
+  margin: 0 0 18px;
+}
