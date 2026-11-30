@@ -3,22 +3,40 @@ import { mutation, query } from "./_generated/server";
 import { requireRole, requireUser } from "./lib/permissions";
 import { logAudit } from "./lib/audit";
 import { notify } from "./lib/notify";
+import { hasCareRelationship } from "./lib/careTeam";
 
 const MESSAGE_LIMIT = 2000;
 const HISTORY_LIMIT = 500;
 
+/** Doctors message their assigned patients; patients their assigned doctors. */
 export const getContacts = query({
   args: {},
   handler: async (ctx) => {
     const user = await requireRole(ctx, ["doctor", "patient"]);
     const otherRole: "doctor" | "patient" =
       user.role === "doctor" ? "patient" : "doctor";
-    const contacts = await ctx.db
-      .query("users")
-      .withIndex("by_role", (q) => q.eq("role", otherRole))
-      .take(200);
+    const assignments =
+      user.role === "doctor"
+        ? await ctx.db
+            .query("doctorPatientAssignments")
+            .withIndex("by_doctorId_and_patientId", (q) =>
+              q.eq("doctorId", user._id),
+            )
+            .take(500)
+        : await ctx.db
+            .query("doctorPatientAssignments")
+            .withIndex("by_patientId", (q) => q.eq("patientId", user._id))
+            .take(100);
+    const contacts = await Promise.all(
+      assignments.map((assignment) =>
+        ctx.db.get(
+          user.role === "doctor" ? assignment.patientId : assignment.doctorId,
+        ),
+      ),
+    );
 
     return contacts
+      .filter((contact) => contact !== null)
       .filter((contact) => contact.isActive)
       .map((contact) => ({
         _id: contact._id,
@@ -90,6 +108,17 @@ export const sendMessage = mutation({
     const expectedRole = sender.role === "doctor" ? "patient" : "doctor";
     if (!recipient || !recipient.isActive || recipient.role !== expectedRole) {
       throw new Error("Choose an active doctor or patient to message.");
+    }
+    const [doctorId, patientId] =
+      sender.role === "doctor"
+        ? [sender._id, recipientId]
+        : [recipientId, sender._id];
+    if (!(await hasCareRelationship(ctx, doctorId, patientId))) {
+      throw new Error(
+        sender.role === "doctor"
+          ? "You can only message patients assigned to you."
+          : "You can only message doctors on your care team.",
+      );
     }
 
     const trimmedBody = body.trim();

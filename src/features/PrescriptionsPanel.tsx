@@ -10,11 +10,18 @@ type PrescriptionStatus = Doc<"prescriptions">["status"];
 
 export function PrescriptionsPanel({
   currentUser,
+  selectedPatientId,
+  onSelectPatient,
 }: {
   currentUser: { _id: Id<"users">; role: "admin" | "doctor" | "patient" };
+  selectedPatientId: Id<"users"> | "";
+  onSelectPatient: (id: Id<"users">) => void;
 }) {
-  const { isDoctor, patients, patientId, setPatientId } =
-    usePatientSelection(currentUser);
+  const { isDoctor, patients, patientId, setPatientId } = usePatientSelection(
+    currentUser,
+    selectedPatientId,
+    onSelectPatient,
+  );
   const prescriptions = useQuery(
     api.prescriptions.getPatientPrescriptions,
     patientId ? { patientId } : "skip",
@@ -123,7 +130,7 @@ export function PrescriptionsPanel({
 
         {isDoctor && patients?.length === 0 ? (
           <p className="empty-state">
-            Patients appear here once they are assigned to you or book an appointment.
+            No patients are assigned to you yet. An administrator can assign patients, and patients who book with you are assigned automatically.
           </p>
         ) : prescriptions === undefined ? (
           <p className="empty-state">Loading prescriptions…</p>

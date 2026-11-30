@@ -34,19 +34,11 @@ function cleanRecordText(args: {
   return { title, diagnosis, notes };
 }
 
-/** Patients a doctor has a care relationship with, for the chart picker. */
+/** Patients assigned to the signed-in doctor, for the chart picker. */
 export const getMyPatients = query({
   args: {},
   handler: async (ctx) => {
     const doctor = await requireRole(ctx, ["doctor"]);
-    const appointments = await ctx.db
-      .query("appointments")
-      .withIndex("by_doctorId_and_scheduledAt", (q) =>
-        q.eq("doctorId", doctor._id),
-      )
-      .order("desc")
-      .take(500);
-
     const assignments = await ctx.db
       .query("doctorPatientAssignments")
       .withIndex("by_doctorId_and_patientId", (q) =>
@@ -57,11 +49,6 @@ export const getMyPatients = query({
     const patientIds = new Set<Id<"users">>(
       assignments.map((assignment) => assignment.patientId),
     );
-    for (const appointment of appointments) {
-      if (appointment.status !== "cancelled") {
-        patientIds.add(appointment.patientId);
-      }
-    }
 
     const patients = await Promise.all(
       [...patientIds].map((id) => ctx.db.get(id)),

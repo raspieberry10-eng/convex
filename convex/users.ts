@@ -5,6 +5,105 @@ import { v } from "convex/values";
 import { requireRole, requireUser } from "./lib/permissions";
 import { logAudit } from "./lib/audit";
 import { notify } from "./lib/notify";
+import { components } from "./_generated/api";
+import { DEFAULT_MIN_PASSWORD_LENGTH } from "@convex-dev/auth/methods/username-password";
+
+const passwordErrorMessages: Record<string, string> = {
+  PASSWORD_TOO_SHORT: `Temporary password must be at least ${DEFAULT_MIN_PASSWORD_LENGTH} characters.`,
+  PASSWORD_TOO_LONG: "Temporary password is too long.",
+  PASSWORD_HAS_SURROUNDING_WHITESPACE:
+    "Temporary password can't start or end with a space.",
+  PASSWORD_TOO_COMMON: "Choose a less common temporary password.",
+};
+
+const usernameErrorMessages: Record<string, string> = {
+  USERNAME_TAKEN: "An account with that email already exists.",
+  USERNAME_TOO_SHORT: "Email is too short.",
+  USERNAME_TOO_LONG: "Email is too long.",
+  USERNAME_HAS_SURROUNDING_WHITESPACE: "Email can't start or end with a space.",
+  USERNAME_HAS_INVALID_CHARACTERS: "Email contains characters that aren't allowed.",
+};
+
+/**
+ * Admin-only: registers a doctor or patient who can sign in immediately with
+ * their email and the temporary password the admin chose. All writes happen
+ * in one transaction, so a failure leaves no half-created account behind.
+ */
+export const createAccount = mutation({
+  args: {
+    name: v.string(),
+    email: v.string(),
+    role: v.union(v.literal("patient"), v.literal("doctor")),
+    temporaryPassword: v.string(),
+  },
+  returns: v.id("users"),
+  handler: async (ctx, args) => {
+    const admin = await requireRole(ctx, ["admin"]);
+    const name = args.name.trim();
+    const email = args.email.trim().toLowerCase();
+    if (!name || !email || !email.includes("@")) {
+      throw new Error("Enter a name and a valid email.");
+    }
+
+    const existingUser = await ctx.db
+      .query("users")
+      .withIndex("by_email", (q) => q.eq("email", email))
+      .first();
+    const existingLogin = await ctx.runQuery(
+      components.authUsername.public.getUserIdByUsername,
+      { username: email },
+    );
+    if (existingUser || existingLogin !== null) {
+      throw new Error("An account with that email already exists.");
+    }
+
+    const userId = await ctx.db.insert("users", {
+      name,
+      email,
+      role: args.role,
+      isActive: true,
+    });
+
+    const usernameResult = await ctx.runMutation(
+      components.authUsername.public.setUsername,
+      { userId, username: email },
+    );
+    if (!usernameResult.success) {
+      throw new Error(
+        usernameErrorMessages[usernameResult.userError.error] ??
+          "That email can't be used as a login.",
+      );
+    }
+    const passwordResult = await ctx.runMutation(
+      components.authPassword.public._internal_dangerous_setPassword,
+      {
+        userId,
+        password: args.temporaryPassword,
+        minimumLength: DEFAULT_MIN_PASSWORD_LENGTH,
+      },
+    );
+    if (!passwordResult.success) {
+      throw new Error(
+        passwordErrorMessages[passwordResult.userError.error] ??
+          "That temporary password can't be used.",
+      );
+    }
+
+    await logAudit(ctx, admin, {
+      action: "user.created_by_admin",
+      entityType: "user",
+      entityId: userId,
+      patientId: args.role === "patient" ? userId : undefined,
+      details: `Role: ${args.role}`,
+    });
+    await notify(ctx, userId, {
+      type: "account",
+      title: "Welcome to Careflow",
+      body: "An administrator created your account. Please change your temporary password.",
+    });
+    return userId;
+  },
+});
 
 const userRole = v.union(
   v.literal("patient"),

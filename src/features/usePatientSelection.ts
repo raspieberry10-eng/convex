@@ -1,19 +1,24 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 
 /**
- * For doctors: choose one of the patients on their care team. For patients:
- * always their own chart. Opening another person's chart writes an audit entry.
+ * For doctors: choose one of their assigned patients. For patients: always
+ * their own chart. The chosen patient is owned by the dashboard so it carries
+ * across the My patients, Records, and Prescriptions tabs. Opening another
+ * person's chart writes an audit entry.
  */
-export function usePatientSelection(currentUser: {
-  _id: Id<"users">;
-  role: "admin" | "doctor" | "patient";
-}) {
+export function usePatientSelection(
+  currentUser: { _id: Id<"users">; role: "admin" | "doctor" | "patient" },
+  chosen: Id<"users"> | "",
+  setChosen: (id: Id<"users">) => void,
+) {
   const isDoctor = currentUser.role === "doctor";
-  const patients = useQuery(api.medicalRecords.getMyPatients, isDoctor ? {} : "skip");
-  const [chosen, setChosen] = useState<Id<"users"> | "">("");
+  const patients = useQuery(
+    api.medicalRecords.getMyPatients,
+    isDoctor ? {} : "skip",
+  );
   const recordAccess = useMutation(api.auditLogs.recordAccess);
 
   const patientId: Id<"users"> | "" = isDoctor

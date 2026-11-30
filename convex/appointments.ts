@@ -4,6 +4,7 @@ import { requireUser } from "./lib/permissions";
 import { logAudit } from "./lib/audit";
 import { notify } from "./lib/notify";
 import { getDoctorProfile } from "./lib/profiles";
+import { ensureAssignment } from "./lib/careTeam";
 import type { Doc, Id } from "./_generated/dataModel";
 
 const appointmentStatus = v.union(
@@ -216,6 +217,8 @@ export const createAppointment = mutation({
       reason: args.reason.trim(),
       status: "scheduled",
     });
+    // Booking a doctor puts them on the patient's care team.
+    await ensureAssignment(ctx, user, args.doctorId, patientId, "appointment");
 
     await logAudit(ctx, user, {
       action: "appointment.created",
@@ -360,6 +363,9 @@ export const updateAppointment = mutation({
       // A moved appointment needs a fresh reminder.
       ...(rescheduled ? { reminderSentAt: undefined } : {}),
     });
+    if (updates.status === "scheduled") {
+      await ensureAssignment(ctx, user, doctorId, patientId, "appointment");
+    }
 
     const statusChanged = updates.status !== appointment.status;
     await logAudit(ctx, user, {

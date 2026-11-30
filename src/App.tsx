@@ -26,6 +26,10 @@ import { RecordsPanel } from "./features/RecordsPanel";
 import { PrescriptionsPanel } from "./features/PrescriptionsPanel";
 import { NotificationsPanel } from "./features/NotificationsPanel";
 import { AuditLogPanel } from "./features/AuditLogPanel";
+import { CreateAccountForm } from "./features/CreateAccountForm";
+import { ChangePasswordForm } from "./features/ChangePasswordForm";
+import { AssignmentsPanel } from "./features/AssignmentsPanel";
+import { MyDoctorsList, MyPatientsPanel } from "./features/MyPatientsPanel";
 
 type AppRole = "admin" | "doctor" | "patient";
 type AppointmentStatus = "scheduled" | "completed" | "cancelled";
@@ -38,6 +42,8 @@ type MessageRecord = Doc<"messages"> & {
 };
 type Section =
   | "appointments"
+  | "patients"
+  | "assignments"
   | "records"
   | "prescriptions"
   | "messages"
@@ -54,6 +60,16 @@ const sectionCopy: Record<
     label: "Appointments",
     title: "Appointments",
     description: "Schedule visits and keep every appointment on track.",
+  },
+  patients: {
+    label: "My patients",
+    title: "My patients",
+    description: "Patients assigned to your care.",
+  },
+  assignments: {
+    label: "Assignments",
+    title: "Doctor assignments",
+    description: "Decide which doctors care for which patients.",
   },
   records: {
     label: "Records",
@@ -94,7 +110,26 @@ const sectionCopy: Record<
 
 function sectionsForRole(role: AppRole): Section[] {
   if (role === "admin") {
-    return ["appointments", "people", "messages", "notifications", "audit"];
+    return [
+      "appointments",
+      "people",
+      "assignments",
+      "messages",
+      "notifications",
+      "audit",
+      "profile",
+    ];
+  }
+  if (role === "doctor") {
+    return [
+      "appointments",
+      "patients",
+      "records",
+      "prescriptions",
+      "messages",
+      "notifications",
+      "profile",
+    ];
   }
   return [
     "appointments",
@@ -372,6 +407,9 @@ function ProfileSetup({ name, email }: { name: string; email: string }) {
 
 function Dashboard() {
   const [activeSection, setActiveSection] = useState<Section>("appointments");
+  // The patient a doctor is working on, shared by My patients, Records, and
+  // Prescriptions so switching tabs keeps the same chart open.
+  const [chartPatientId, setChartPatientId] = useState<Id<"users"> | "">("");
   const currentUser = useQuery(api.users.currentUser, {});
   const isActive = currentUser?.isActive === true;
   const isAdmin = currentUser?.role === "admin";
@@ -1218,7 +1256,7 @@ function Dashboard() {
             <section className="form-panel" aria-labelledby="user-form-heading">
               <p className="eyebrow">ACCOUNT ACCESS</p>
               <h2 id="user-form-heading">
-                {editingUserId ? "Edit account" : "Manage accounts"}
+                {editingUserId ? "Edit account" : "Register an account"}
               </h2>
               {editingUserId ? (
                 <form className="user-form" onSubmit={handleUpdateUser}>
@@ -1283,11 +1321,13 @@ function Dashboard() {
                   </div>
                 </form>
               ) : (
-                <p className="form-hint">
-                  Accounts register themselves and start as patients. Select an
-                  account to assign a role, edit their profile, or suspend
-                  access.
-                </p>
+                <>
+                  <p className="form-hint">
+                    Register a doctor or patient below, or select an account to
+                    change its role, edit its profile, or suspend access.
+                  </p>
+                  <CreateAccountForm />
+                </>
               )}
               {editingUserId &&
                 users?.find((user) => user._id === editingUserId)?.role !==
@@ -1391,9 +1431,17 @@ function Dashboard() {
             </section>
           </div>
         ) : visibleSection === "records" ? (
-          <RecordsPanel currentUser={currentUser} />
+          <RecordsPanel
+            currentUser={currentUser}
+            selectedPatientId={chartPatientId}
+            onSelectPatient={setChartPatientId}
+          />
         ) : visibleSection === "prescriptions" ? (
-          <PrescriptionsPanel currentUser={currentUser} />
+          <PrescriptionsPanel
+            currentUser={currentUser}
+            selectedPatientId={chartPatientId}
+            onSelectPatient={setChartPatientId}
+          />
         ) : visibleSection === "notifications" ? (
           <NotificationsPanel now={now} />
         ) : visibleSection === "profile" ? (
@@ -1404,6 +1452,14 @@ function Dashboard() {
               <p className="form-hint">
                 {currentUser.email} · {currentUser.role}
               </p>
+              {isPatient && (
+                <div className="nested-profile">
+                  <MyDoctorsList />
+                </div>
+              )}
+              <div className="nested-profile">
+                <ChangePasswordForm />
+              </div>
             </section>
             <section className="users-section">
               <ProfileEditor userId={currentUser._id} />
@@ -1411,6 +1467,18 @@ function Dashboard() {
           </div>
         ) : visibleSection === "audit" ? (
           <AuditLogPanel />
+        ) : visibleSection === "assignments" ? (
+          <AssignmentsPanel />
+        ) : visibleSection === "patients" ? (
+          <MyPatientsPanel
+            now={now}
+            onOpen={(section, patientId) => {
+              setChartPatientId(patientId);
+              setActiveSection(section);
+              setError("");
+              setSuccess("");
+            }}
+          />
         ) : (
           <MessagingPanel
             currentUserId={currentUser._id}

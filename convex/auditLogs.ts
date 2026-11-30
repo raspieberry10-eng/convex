@@ -12,6 +12,7 @@ const entityTypeFilter = v.union(
   v.literal("medical_record"),
   v.literal("prescription"),
   v.literal("message"),
+  v.literal("assignment"),
   v.literal("system"),
 );
 

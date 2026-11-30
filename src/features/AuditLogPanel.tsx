@@ -7,6 +7,7 @@ const entityFilters = [
   ["all", "All"],
   ["user", "Accounts"],
   ["appointment", "Appointments"],
+  ["assignment", "Assignments"],
   ["medical_record", "Records"],
   ["prescription", "Prescriptions"],
   ["message", "Messages"],

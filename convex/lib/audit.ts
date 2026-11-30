@@ -9,6 +9,7 @@ export type AuditEntityType =
   | "medical_record"
   | "prescription"
   | "message"
+  | "assignment"
   | "system";
 
 /**
