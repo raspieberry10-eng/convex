@@ -9,8 +9,19 @@
  */
 
 import type * as appointments from "../appointments.js";
+import type * as auditLogs from "../auditLogs.js";
 import type * as auth from "../auth.js";
+import type * as crons from "../crons.js";
+import type * as lib_audit from "../lib/audit.js";
+import type * as lib_careTeam from "../lib/careTeam.js";
+import type * as lib_notify from "../lib/notify.js";
 import type * as lib_permissions from "../lib/permissions.js";
+import type * as lib_profiles from "../lib/profiles.js";
+import type * as medicalRecords from "../medicalRecords.js";
+import type * as messages from "../messages.js";
+import type * as notifications from "../notifications.js";
+import type * as prescriptions from "../prescriptions.js";
+import type * as profiles from "../profiles.js";
 import type * as users from "../users.js";
 
 import type {
@@ -21,8 +32,19 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   appointments: typeof appointments;
+  auditLogs: typeof auditLogs;
   auth: typeof auth;
+  crons: typeof crons;
+  "lib/audit": typeof lib_audit;
+  "lib/careTeam": typeof lib_careTeam;
+  "lib/notify": typeof lib_notify;
   "lib/permissions": typeof lib_permissions;
+  "lib/profiles": typeof lib_profiles;
+  medicalRecords: typeof medicalRecords;
+  messages: typeof messages;
+  notifications: typeof notifications;
+  prescriptions: typeof prescriptions;
+  profiles: typeof profiles;
   users: typeof users;
 }>;
 

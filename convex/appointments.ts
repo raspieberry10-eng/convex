@@ -1,7 +1,10 @@
 import { mutation, query, type MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
 import { requireUser } from "./lib/permissions";
-import type { Id } from "./_generated/dataModel";
+import { logAudit } from "./lib/audit";
+import { notify } from "./lib/notify";
+import { getDoctorProfile } from "./lib/profiles";
+import type { Doc, Id } from "./_generated/dataModel";
 
 const appointmentStatus = v.union(
   v.literal("scheduled"),
@@ -78,6 +81,25 @@ function assertReason(reason: string) {
   }
 }
 
+function formatWhen(timestamp: number) {
+  return new Date(timestamp).toUTCString();
+}
+
+/** Notifies every party to an appointment except the person who acted. */
+async function notifyParties(
+  ctx: MutationCtx,
+  actor: Doc<"users">,
+  appointment: { patientId: Id<"users">; doctorId: Id<"users"> },
+  title: string,
+  body: string,
+) {
+  for (const userId of [appointment.patientId, appointment.doctorId]) {
+    if (userId !== actor._id) {
+      await notify(ctx, userId, { type: "appointment", title, body });
+    }
+  }
+}
+
 export const getBookingOptions = query({
   args: {},
   handler: async (ctx) => {
@@ -105,12 +127,16 @@ export const getBookingOptions = query({
           _id: patient._id,
           name: patient.name ?? "New patient",
         })),
-      doctors: doctors
-        .filter((doctor) => doctor.isActive)
-        .map((doctor) => ({
-          _id: doctor._id,
-          name: doctor.name ?? "New doctor",
-        })),
+      doctors: await Promise.all(
+        doctors
+          .filter((doctor) => doctor.isActive)
+          .map(async (doctor) => ({
+            _id: doctor._id,
+            name: doctor.name ?? "New doctor",
+            specialty:
+              (await getDoctorProfile(ctx, doctor._id))?.specialty ?? null,
+          })),
+      ),
     };
   },
 });
@@ -183,13 +209,29 @@ export const createAppointment = mutation({
       args.scheduledAt,
     );
 
-    return await ctx.db.insert("appointments", {
+    const appointmentId = await ctx.db.insert("appointments", {
       patientId,
       doctorId: args.doctorId,
       scheduledAt: args.scheduledAt,
       reason: args.reason.trim(),
       status: "scheduled",
     });
+
+    await logAudit(ctx, user, {
+      action: "appointment.created",
+      entityType: "appointment",
+      entityId: appointmentId,
+      patientId,
+      details: `Doctor ${args.doctorId} at ${formatWhen(args.scheduledAt)}`,
+    });
+    await notifyParties(
+      ctx,
+      user,
+      { patientId, doctorId: args.doctorId },
+      "New appointment",
+      `A visit was booked for ${formatWhen(args.scheduledAt)}.`,
+    );
+    return appointmentId;
   },
 });
 
@@ -231,6 +273,19 @@ export const updateAppointment = mutation({
         );
       }
       await ctx.db.patch(id, { status: updates.status });
+      await logAudit(ctx, user, {
+        action: `appointment.${updates.status}`,
+        entityType: "appointment",
+        entityId: id,
+        patientId: appointment.patientId,
+      });
+      await notifyParties(
+        ctx,
+        user,
+        appointment,
+        `Appointment ${updates.status}`,
+        `Your visit on ${formatWhen(appointment.scheduledAt)} was marked ${updates.status} by Dr. ${user.name ?? "your doctor"}.`,
+      );
       return;
     }
 
@@ -292,13 +347,51 @@ export const updateAppointment = mutation({
     }
     assertReason(reason);
 
+    const rescheduled =
+      scheduledAt !== appointment.scheduledAt ||
+      doctorId !== appointment.doctorId ||
+      patientId !== appointment.patientId;
     await ctx.db.patch(id, {
       patientId,
       doctorId,
       scheduledAt,
       reason: reason.trim(),
       status: updates.status,
+      // A moved appointment needs a fresh reminder.
+      ...(rescheduled ? { reminderSentAt: undefined } : {}),
     });
+
+    const statusChanged = updates.status !== appointment.status;
+    await logAudit(ctx, user, {
+      action: statusChanged
+        ? `appointment.${updates.status}`
+        : "appointment.updated",
+      entityType: "appointment",
+      entityId: id,
+      patientId,
+      details: rescheduled
+        ? `Now doctor ${doctorId} at ${formatWhen(scheduledAt)}`
+        : undefined,
+    });
+    const parties = new Set([
+      appointment.patientId,
+      appointment.doctorId,
+      patientId,
+      doctorId,
+    ]);
+    for (const partyId of parties) {
+      if (partyId !== user._id) {
+        await notify(ctx, partyId, {
+          type: "appointment",
+          title: statusChanged
+            ? `Appointment ${updates.status}`
+            : "Appointment updated",
+          body: statusChanged
+            ? `The visit on ${formatWhen(scheduledAt)} is now ${updates.status}.`
+            : `A visit was changed and is now at ${formatWhen(scheduledAt)}.`,
+        });
+      }
+    }
   },
 });
 
@@ -323,5 +416,21 @@ export const deleteAppointment = mutation({
       );
     }
     await ctx.db.delete(id);
+    await logAudit(ctx, user, {
+      action: "appointment.deleted",
+      entityType: "appointment",
+      entityId: id,
+      patientId: appointment.patientId,
+      details: `Was ${appointment.status}, doctor ${appointment.doctorId} at ${formatWhen(appointment.scheduledAt)}`,
+    });
+    if (appointment.status === "scheduled") {
+      await notifyParties(
+        ctx,
+        user,
+        appointment,
+        "Appointment removed",
+        `The visit on ${formatWhen(appointment.scheduledAt)} was removed.`,
+      );
+    }
   },
 });

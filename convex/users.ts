@@ -3,6 +3,8 @@ import { internalMutation, mutation, query } from "./_generated/server";
 import { env } from "./_generated/server";
 import { v } from "convex/values";
 import { requireRole, requireUser } from "./lib/permissions";
+import { logAudit } from "./lib/audit";
+import { notify } from "./lib/notify";
 
 const userRole = v.union(
   v.literal("patient"),
@@ -80,6 +82,12 @@ export const bootstrapAdmin = mutation({
       key: "adminBootstrap",
       claimedBy: user._id,
       createdAt: Date.now(),
+    });
+    await logAudit(ctx, user, {
+      action: "user.bootstrap_admin",
+      entityType: "user",
+      entityId: user._id,
+      details: "First administrator claimed with setup code",
     });
   },
 });
@@ -163,5 +171,41 @@ export const updateUser = mutation({
       throw new Error("Enter a name and a valid contact email.");
     }
     await ctx.db.patch(id, { ...updates, name, email });
+
+    const changes: string[] = [];
+    if (user.role !== updates.role) {
+      changes.push(`role ${user.role} → ${updates.role}`);
+    }
+    if (user.isActive !== updates.isActive) {
+      changes.push(updates.isActive ? "access restored" : "access suspended");
+    }
+    if (user.name !== name) {
+      changes.push("name changed");
+    }
+    if (user.email !== email) {
+      changes.push("email changed");
+    }
+    if (changes.length > 0) {
+      await logAudit(ctx, admin, {
+        action:
+          user.isActive !== updates.isActive
+            ? updates.isActive
+              ? "user.reactivated"
+              : "user.suspended"
+            : user.role !== updates.role
+              ? "user.role_changed"
+              : "user.updated",
+        entityType: "user",
+        entityId: id,
+        details: changes.join("; "),
+      });
+    }
+    if (user.role !== updates.role && updates.isActive) {
+      await notify(ctx, id, {
+        type: "account",
+        title: "Your access changed",
+        body: `An administrator changed your role to ${updates.role}.`,
+      });
+    }
   },
 });

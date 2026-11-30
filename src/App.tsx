@@ -13,11 +13,108 @@ import {
   useSignUpWithUsernamePassword,
 } from "@convex-dev/auth/methods/username-password/react";
 import { api } from "../convex/_generated/api";
-import type { Id } from "../convex/_generated/dataModel";
+import type { Doc, Id } from "../convex/_generated/dataModel";
 import "./App.css";
+import {
+  actionErrorMessage,
+  formatAppointmentDate,
+  formatMessageDate,
+  toLocalDateTimeInput,
+} from "./lib/ui";
+import { ProfileEditor } from "./features/ProfileEditor";
+import { RecordsPanel } from "./features/RecordsPanel";
+import { PrescriptionsPanel } from "./features/PrescriptionsPanel";
+import { NotificationsPanel } from "./features/NotificationsPanel";
+import { AuditLogPanel } from "./features/AuditLogPanel";
 
 type AppRole = "admin" | "doctor" | "patient";
 type AppointmentStatus = "scheduled" | "completed" | "cancelled";
+type MessageRole = "doctor" | "patient";
+type MessageRecord = Doc<"messages"> & {
+  senderName: string;
+  senderRole: AppRole;
+  recipientName: string;
+  recipientRole: AppRole;
+};
+type Section =
+  | "appointments"
+  | "records"
+  | "prescriptions"
+  | "messages"
+  | "notifications"
+  | "profile"
+  | "people"
+  | "audit";
+
+const sectionCopy: Record<
+  Section,
+  { label: string; title: string; description: string }
+> = {
+  appointments: {
+    label: "Appointments",
+    title: "Appointments",
+    description: "Schedule visits and keep every appointment on track.",
+  },
+  records: {
+    label: "Records",
+    title: "Medical records",
+    description: "Clinical notes, diagnoses, and results in one chart.",
+  },
+  prescriptions: {
+    label: "Prescriptions",
+    title: "Prescriptions",
+    description: "Issue, track, and review medications.",
+  },
+  messages: {
+    label: "Messages",
+    title: "Messages",
+    description: "Chat privately with doctors and patients.",
+  },
+  notifications: {
+    label: "Notifications",
+    title: "Notifications",
+    description: "Updates about your visits, records, and messages.",
+  },
+  profile: {
+    label: "Profile",
+    title: "My profile",
+    description: "Keep your details up to date.",
+  },
+  people: {
+    label: "People",
+    title: "People directory",
+    description: "Manage workspace accounts, profiles, and access.",
+  },
+  audit: {
+    label: "Audit log",
+    title: "Audit log",
+    description: "Every sensitive change and access, in order.",
+  },
+};
+
+function sectionsForRole(role: AppRole): Section[] {
+  if (role === "admin") {
+    return ["appointments", "people", "messages", "notifications", "audit"];
+  }
+  return [
+    "appointments",
+    "records",
+    "prescriptions",
+    "messages",
+    "notifications",
+    "profile",
+  ];
+}
+
+type MessageContact = {
+  _id: Id<"users">;
+  name: string;
+  role: MessageRole;
+};
+
+function conversationId(firstUserId: string, secondUserId: string) {
+  return [firstUserId, secondUserId].sort().join(":");
+}
 
 function authErrorMessage(code: string) {
   switch (code) {
@@ -43,51 +140,6 @@ function authErrorMessage(code: string) {
     default:
       return "Authentication failed. Please try again.";
   }
-}
-
-function actionErrorMessage(error: unknown, fallback: string) {
-  if (!(error instanceof Error)) {
-    return fallback;
-  }
-
-  const serverMessage = error.message.match(
-    /(?:Server Error )?Uncaught Error: ([\s\S]*?)(?:\s+at handler \(|\s+Called by client|$)/,
-  )?.[1];
-  if (
-    error.message.includes("[CONVEX ") ||
-    error.message.includes("[Request ID:")
-  ) {
-    if (!serverMessage) {
-      return fallback;
-    }
-    if (
-      serverMessage ===
-      "Cannot change this user's role while they have appointments."
-    ) {
-      return "This account has appointments. Create a new account to use a different role.";
-    }
-    return serverMessage.trim();
-  }
-
-  return error.message;
-}
-
-function toLocalDateTimeInput(timestamp: number) {
-  const localTime = new Date(
-    timestamp - new Date(timestamp).getTimezoneOffset() * 60_000,
-  );
-  return localTime.toISOString().slice(0, 16);
-}
-
-function formatAppointmentDate(timestamp: number) {
-  return new Intl.DateTimeFormat(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date(timestamp));
 }
 
 function App() {
@@ -319,6 +371,7 @@ function ProfileSetup({ name, email }: { name: string; email: string }) {
 }
 
 function Dashboard() {
+  const [activeSection, setActiveSection] = useState<Section>("appointments");
   const currentUser = useQuery(api.users.currentUser, {});
   const isActive = currentUser?.isActive === true;
   const isAdmin = currentUser?.role === "admin";
@@ -329,10 +382,23 @@ function Dashboard() {
     api.appointments.getAppointments,
     isActive ? {} : "skip",
   );
+  const messages = useQuery(
+    api.messages.getMessages,
+    isActive && activeSection === "messages" ? {} : "skip",
+  );
+  const messageContacts = useQuery(
+    api.messages.getContacts,
+    isActive && activeSection === "messages" && !isAdmin ? {} : "skip",
+  );
   const bookingOptions = useQuery(
     api.appointments.getBookingOptions,
     isActive ? {} : "skip",
   );
+  const unreadCount = useQuery(
+    api.notifications.getUnreadCount,
+    isActive ? {} : "skip",
+  );
+  const recordAccess = useMutation(api.auditLogs.recordAccess);
   const bootstrapStatus = useQuery(
     api.users.getBootstrapStatus,
     isActive ? {} : "skip",
@@ -343,9 +409,6 @@ function Dashboard() {
   const deleteAppointment = useMutation(api.appointments.deleteAppointment);
   const bootstrapAdmin = useMutation(api.users.bootstrapAdmin);
   const { signOut } = useAuthActions();
-  const [activeSection, setActiveSection] = useState<"appointments" | "people">(
-    "appointments",
-  );
   const [now, setNow] = useState(0);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -377,6 +440,13 @@ function Dashboard() {
   const [bootstrapToken, setBootstrapToken] = useState("");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
+  // Admin review of private messages is logged each time the view opens.
+  useEffect(() => {
+    if (isAdmin && activeSection === "messages") {
+      recordAccess({ kind: "message_review" }).catch(() => {});
+    }
+  }, [isAdmin, activeSection, recordAccess]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -682,20 +752,22 @@ function Dashboard() {
     );
   }
 
+  const availableSections = sectionsForRole(currentUser.role);
+  // If a role change removes the open section, fall back to appointments.
+  const visibleSection = availableSections.includes(activeSection)
+    ? activeSection
+    : "appointments";
+
   return (
     <div className="app">
       <header className="app-header">
         <div>
           <p className="eyebrow">CAREFLOW · WORKSPACE</p>
-          <h1>
-            {activeSection === "appointments"
-              ? "Appointments"
-              : "People directory"}
-          </h1>
+          <h1>{sectionCopy[visibleSection].title}</h1>
           <p>
-            {activeSection === "appointments"
-              ? "Schedule visits and keep every appointment on track."
-              : "Manage workspace accounts and access."}
+            {visibleSection === "messages" && isAdmin
+              ? "Review direct messages between doctors and patients. Each review is audited."
+              : sectionCopy[visibleSection].description}
           </p>
         </div>
         <div className="header-actions">
@@ -704,30 +776,29 @@ function Dashboard() {
             <span>{currentUser.role}</span>
           </div>
           <nav className="main-nav" aria-label="Main navigation">
-            <button
-              type="button"
-              className={activeSection === "appointments" ? "active" : ""}
-              onClick={() => {
-                setActiveSection("appointments");
-                setError("");
-                setSuccess("");
-              }}
-            >
-              Appointments
-            </button>
-            {isAdmin && (
+            {availableSections.map((section) => (
               <button
+                key={section}
                 type="button"
-                className={activeSection === "people" ? "active" : ""}
+                className={visibleSection === section ? "active" : ""}
+                aria-current={visibleSection === section ? "page" : undefined}
                 onClick={() => {
-                  setActiveSection("people");
+                  setActiveSection(section);
                   setError("");
                   setSuccess("");
                 }}
               >
-                People
+                {sectionCopy[section].label}
+                {section === "notifications" && (unreadCount ?? 0) > 0 && (
+                  <span
+                    className="nav-badge"
+                    aria-label={`${unreadCount} unread`}
+                  >
+                    {(unreadCount ?? 0) >= 100 ? "99+" : unreadCount}
+                  </span>
+                )}
               </button>
-            )}
+            ))}
           </nav>
           <button
             className="secondary-button sign-out-button"
@@ -785,56 +856,61 @@ function Dashboard() {
         </section>
       )}
 
-      {activeSection === "appointments" ? (
-        <section className="stats-grid" aria-label="Appointment overview">
-          <article className="stat-card">
-            <span className="stat-label">Appointments</span>
-            <strong>{appointments?.length ?? "…"}</strong>
-            <span className="stat-detail">Visible to your account</span>
-          </article>
-          <article className="stat-card">
-            <span className="stat-label">Upcoming</span>
-            <strong>{appointments === undefined ? "…" : upcomingCount}</strong>
-            <span className="stat-detail">Scheduled from now on</span>
-          </article>
-          <article className="stat-card">
-            <span className="stat-label">Today</span>
-            <strong>{appointments === undefined ? "…" : todayCount}</strong>
-            <span className="stat-detail">Visits scheduled today</span>
-          </article>
-          <article className="stat-card">
-            <span className="stat-label">Completed</span>
-            <strong>{appointments === undefined ? "…" : completedCount}</strong>
-            <span className="stat-detail">{cancelledCount} cancelled</span>
-          </article>
-        </section>
-      ) : (
-        <section className="stats-grid" aria-label="Directory overview">
-          <article className="stat-card">
-            <span className="stat-label">Total users</span>
-            <strong>{users?.length ?? "…"}</strong>
-            <span className="stat-detail">Registered accounts</span>
-          </article>
-          <article className="stat-card">
-            <span className="stat-label">Patients</span>
-            <strong>{users === undefined ? "…" : patientCount}</strong>
-            <span className="stat-detail">Patient accounts</span>
-          </article>
-          <article className="stat-card">
-            <span className="stat-label">Doctors</span>
-            <strong>{users === undefined ? "…" : doctorCount}</strong>
-            <span className="stat-detail">Care professionals</span>
-          </article>
-          <article className="stat-card">
-            <span className="stat-label">Active accounts</span>
-            <strong>{users === undefined ? "…" : activeUsers.length}</strong>
-            <span className="stat-detail">{adminCount} administrators</span>
-          </article>
-        </section>
-      )}
+      {(visibleSection === "appointments" || visibleSection === "people") &&
+        (visibleSection === "appointments" ? (
+          <section className="stats-grid" aria-label="Appointment overview">
+            <article className="stat-card">
+              <span className="stat-label">Appointments</span>
+              <strong>{appointments?.length ?? "…"}</strong>
+              <span className="stat-detail">Visible to your account</span>
+            </article>
+            <article className="stat-card">
+              <span className="stat-label">Upcoming</span>
+              <strong>
+                {appointments === undefined ? "…" : upcomingCount}
+              </strong>
+              <span className="stat-detail">Scheduled from now on</span>
+            </article>
+            <article className="stat-card">
+              <span className="stat-label">Today</span>
+              <strong>{appointments === undefined ? "…" : todayCount}</strong>
+              <span className="stat-detail">Visits scheduled today</span>
+            </article>
+            <article className="stat-card">
+              <span className="stat-label">Completed</span>
+              <strong>
+                {appointments === undefined ? "…" : completedCount}
+              </strong>
+              <span className="stat-detail">{cancelledCount} cancelled</span>
+            </article>
+          </section>
+        ) : (
+          <section className="stats-grid" aria-label="Directory overview">
+            <article className="stat-card">
+              <span className="stat-label">Total users</span>
+              <strong>{users?.length ?? "…"}</strong>
+              <span className="stat-detail">Registered accounts</span>
+            </article>
+            <article className="stat-card">
+              <span className="stat-label">Patients</span>
+              <strong>{users === undefined ? "…" : patientCount}</strong>
+              <span className="stat-detail">Patient accounts</span>
+            </article>
+            <article className="stat-card">
+              <span className="stat-label">Doctors</span>
+              <strong>{users === undefined ? "…" : doctorCount}</strong>
+              <span className="stat-detail">Care professionals</span>
+            </article>
+            <article className="stat-card">
+              <span className="stat-label">Active accounts</span>
+              <strong>{users === undefined ? "…" : activeUsers.length}</strong>
+              <span className="stat-detail">{adminCount} administrators</span>
+            </article>
+          </section>
+        ))}
 
       <main>
-        {activeSection === "appointments" ? (
+        {visibleSection === "appointments" ? (
           <div className="dashboard-grid appointment-dashboard">
             {(isAdmin || isPatient) && (
               <section
@@ -884,6 +960,7 @@ function Dashboard() {
                       {doctors.map((doctor) => (
                         <option key={doctor._id} value={doctor._id}>
                           {doctor.name}
+                          {doctor.specialty ? ` — ${doctor.specialty}` : ""}
                         </option>
                       ))}
                     </select>
@@ -1136,7 +1213,7 @@ function Dashboard() {
               )}
             </section>
           </div>
-        ) : (
+        ) : visibleSection === "people" ? (
           <div className="dashboard-grid">
             <section className="form-panel" aria-labelledby="user-form-heading">
               <p className="eyebrow">ACCOUNT ACCESS</p>
@@ -1208,9 +1285,17 @@ function Dashboard() {
               ) : (
                 <p className="form-hint">
                   Accounts register themselves and start as patients. Select an
-                  account to assign a role or suspend access.
+                  account to assign a role, edit their profile, or suspend
+                  access.
                 </p>
               )}
+              {editingUserId &&
+                users?.find((user) => user._id === editingUserId)?.role !==
+                  "admin" && (
+                  <div className="nested-profile">
+                    <ProfileEditor userId={editingUserId} />
+                  </div>
+                )}
             </section>
 
             <section className="users-section" aria-labelledby="users-heading">
@@ -1305,9 +1390,235 @@ function Dashboard() {
               )}
             </section>
           </div>
+        ) : visibleSection === "records" ? (
+          <RecordsPanel currentUser={currentUser} />
+        ) : visibleSection === "prescriptions" ? (
+          <PrescriptionsPanel currentUser={currentUser} />
+        ) : visibleSection === "notifications" ? (
+          <NotificationsPanel now={now} />
+        ) : visibleSection === "profile" ? (
+          <div className="dashboard-grid">
+            <section className="form-panel" aria-labelledby="profile-heading">
+              <p className="eyebrow">ACCOUNT</p>
+              <h2 id="profile-heading">{currentUser.name}</h2>
+              <p className="form-hint">
+                {currentUser.email} · {currentUser.role}
+              </p>
+            </section>
+            <section className="users-section">
+              <ProfileEditor userId={currentUser._id} />
+            </section>
+          </div>
+        ) : visibleSection === "audit" ? (
+          <AuditLogPanel />
+        ) : (
+          <MessagingPanel
+            currentUserId={currentUser._id}
+            isAdmin={isAdmin}
+            contacts={messageContacts ?? []}
+            messages={messages}
+          />
         )}
       </main>
     </div>
+  );
+}
+
+function MessagingPanel({
+  currentUserId,
+  isAdmin,
+  contacts,
+  messages,
+}: {
+  currentUserId: Id<"users">;
+  isAdmin: boolean;
+  contacts: MessageContact[];
+  messages: MessageRecord[] | undefined;
+}) {
+  const sendMessage = useMutation(api.messages.sendMessage);
+  const [selectedConversationId, setSelectedConversationId] = useState("");
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+
+  const conversations = new Map<
+    string,
+    { id: string; recipientId: Id<"users">; label: string }
+  >();
+
+  for (const contact of contacts) {
+    const id = conversationId(currentUserId, contact._id);
+    conversations.set(id, {
+      id,
+      recipientId: contact._id,
+      label: `${contact.name} (${contact.role})`,
+    });
+  }
+
+  for (const message of messages ?? []) {
+    const id = conversationId(message.senderId, message.recipientId);
+    if (conversations.has(id)) {
+      continue;
+    }
+
+    if (isAdmin) {
+      conversations.set(id, {
+        id,
+        recipientId: message.recipientId,
+        label: `${message.senderName} (${message.senderRole}) ↔ ${message.recipientName} (${message.recipientRole})`,
+      });
+    } else {
+      const isSender = message.senderId === currentUserId;
+      const contactId = isSender ? message.recipientId : message.senderId;
+      const contactName = isSender ? message.recipientName : message.senderName;
+      const contactRole = isSender ? message.recipientRole : message.senderRole;
+      if (contactRole !== "admin") {
+        conversations.set(id, {
+          id,
+          recipientId: contactId,
+          label: `${contactName} (${contactRole})`,
+        });
+      }
+    }
+  }
+
+  const conversationList = [...conversations.values()].sort((a, b) =>
+    a.label.localeCompare(b.label),
+  );
+  const selectedId = conversationList.some(
+    (conversation) => conversation.id === selectedConversationId,
+  )
+    ? selectedConversationId
+    : (conversationList[0]?.id ?? "");
+  const selectedConversation = conversationList.find(
+    (conversation) => conversation.id === selectedId,
+  );
+  const conversationMessages = (messages ?? [])
+    .filter(
+      (message) =>
+        conversationId(message.senderId, message.recipientId) === selectedId,
+    )
+    .sort((a, b) => a.createdAt - b.createdAt);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedConversation || !draft.trim()) {
+      return;
+    }
+
+    setSending(true);
+    setError("");
+    try {
+      await sendMessage({
+        recipientId: selectedConversation.recipientId,
+        body: draft,
+      });
+      setDraft("");
+    } catch (sendError) {
+      setError(actionErrorMessage(sendError, "Could not send message."));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <section className="messaging-panel" aria-labelledby="messages-heading">
+      <div className="directory-heading">
+        <div>
+          <p className="eyebrow">{isAdmin ? "ADMIN VIEW" : "DIRECT CHAT"}</p>
+          <h2 id="messages-heading">
+            {isAdmin ? "Doctor and patient conversations" : "Your messages"}
+          </h2>
+        </div>
+      </div>
+      <label className="form-field conversation-picker">
+        <span>{isAdmin ? "Conversation" : "Chat with"}</span>
+        <select
+          value={selectedId}
+          onChange={(event) => setSelectedConversationId(event.target.value)}
+          disabled={conversationList.length === 0}
+        >
+          {conversationList.length === 0 ? (
+            <option value="">
+              {isAdmin ? "No conversations yet" : "No available contacts"}
+            </option>
+          ) : (
+            conversationList.map((conversation) => (
+              <option key={conversation.id} value={conversation.id}>
+                {conversation.label}
+              </option>
+            ))
+          )}
+        </select>
+      </label>
+
+      {messages === undefined ? (
+        <p className="empty-state">Loading messages...</p>
+      ) : conversationList.length === 0 ? (
+        <p className="empty-state">
+          {isAdmin
+            ? "No doctor-patient messages to review yet."
+            : "No active contacts are available for messaging."}
+        </p>
+      ) : (
+        <>
+          <div className="message-list" aria-live="polite">
+            {conversationMessages.length === 0 ? (
+              <p className="empty-state">
+                Start the conversation with a message.
+              </p>
+            ) : (
+              conversationMessages.map((message) => (
+                <article
+                  className={`message-card${message.senderId === currentUserId ? " own-message" : ""}`}
+                  key={message._id}
+                >
+                  <div className="message-meta">
+                    <strong>{message.senderName}</strong>
+                    <time dateTime={new Date(message.createdAt).toISOString()}>
+                      {formatMessageDate(message.createdAt)}
+                    </time>
+                  </div>
+                  <p>{message.body}</p>
+                </article>
+              ))
+            )}
+          </div>
+          {isAdmin ? (
+            <p className="form-hint">
+              Admins can review conversations but cannot send messages.
+            </p>
+          ) : (
+            <form className="message-compose" onSubmit={handleSubmit}>
+              <label className="form-field">
+                <span>Message</span>
+                <textarea
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  maxLength={2000}
+                  rows={3}
+                  required
+                  placeholder="Write a message..."
+                  disabled={sending}
+                />
+              </label>
+              {error && (
+                <p className="form-message error-message" role="alert">
+                  {error}
+                </p>
+              )}
+              <button
+                className="submit-button"
+                type="submit"
+                disabled={sending || !draft.trim()}
+              >
+                {sending ? "Sending…" : "Send message"}
+              </button>
+            </form>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 
