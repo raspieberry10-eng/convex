@@ -22,6 +22,7 @@ import type * as messages from "../messages.js";
 import type * as notifications from "../notifications.js";
 import type * as prescriptions from "../prescriptions.js";
 import type * as profiles from "../profiles.js";
+import type * as seed from "../seed.js";
 import type * as users from "../users.js";
 
 import type {
@@ -45,6 +46,7 @@ declare const fullApi: ApiFromModules<{
   notifications: typeof notifications;
   prescriptions: typeof prescriptions;
   profiles: typeof profiles;
+  seed: typeof seed;
   users: typeof users;
 }>;
 

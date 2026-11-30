@@ -68,6 +68,16 @@ export default defineSchema({
     updatedAt: v.number(),
   }).index("by_userId", ["userId"]),
 
+  // A patient's assigned doctor(s). An assignment, like a shared appointment,
+  // puts the doctor on the patient's care team.
+  doctorPatientAssignments: defineTable({
+    doctorId: v.id("users"),
+    patientId: v.id("users"),
+    assignedAt: v.number(),
+  })
+    .index("by_doctorId_and_patientId", ["doctorId", "patientId"])
+    .index("by_patientId", ["patientId"]),
+
   appointments: defineTable({
     patientId: v.id("users"),
     doctorId: v.id("users"),

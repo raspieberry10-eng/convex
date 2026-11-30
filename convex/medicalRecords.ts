@@ -47,7 +47,16 @@ export const getMyPatients = query({
       .order("desc")
       .take(500);
 
-    const patientIds = new Set<Id<"users">>();
+    const assignments = await ctx.db
+      .query("doctorPatientAssignments")
+      .withIndex("by_doctorId_and_patientId", (q) =>
+        q.eq("doctorId", doctor._id),
+      )
+      .take(500);
+
+    const patientIds = new Set<Id<"users">>(
+      assignments.map((assignment) => assignment.patientId),
+    );
     for (const appointment of appointments) {
       if (appointment.status !== "cancelled") {
         patientIds.add(appointment.patientId);
@@ -134,7 +143,7 @@ export const createRecord = mutation({
     await requireActivePatient(ctx, args.patientId);
     if (!(await hasCareRelationship(ctx, doctor._id, args.patientId))) {
       throw new Error(
-        "You can only add records for patients you have an appointment with.",
+        "You can only add records for patients on your care team.",
       );
     }
     if (args.appointmentId) {

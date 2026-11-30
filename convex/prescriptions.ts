@@ -68,7 +68,7 @@ export const createPrescription = mutation({
     }
     if (!(await hasCareRelationship(ctx, doctor._id, args.patientId))) {
       throw new Error(
-        "You can only prescribe for patients you have an appointment with.",
+        "You can only prescribe for patients on your care team.",
       );
     }
     if (args.medicalRecordId) {

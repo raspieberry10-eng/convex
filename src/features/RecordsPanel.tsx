@@ -95,7 +95,7 @@ export function RecordsPanel({
 
         {isDoctor && patients?.length === 0 ? (
           <p className="empty-state">
-            Patients appear here once they have an appointment with you.
+            Patients appear here once they are assigned to you or book an appointment.
           </p>
         ) : records === undefined ? (
           <p className="empty-state">Loading records…</p>
