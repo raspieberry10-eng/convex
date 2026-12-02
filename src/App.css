@@ -1212,3 +1212,207 @@
 .idle-dialog p {
   margin: 0 0 18px;
 }
+
+/* ---- Appointment schedule (day-grouped table) ---- */
+
+.schedule {
+  display: grid;
+  gap: 26px;
+}
+
+.schedule-bucket-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+
+.schedule-bucket-title span {
+  padding: 1px 8px;
+  border-radius: 999px;
+  color: var(--accent);
+  background: var(--accent-bg);
+  font-size: 12px;
+}
+
+.schedule-day + .schedule-day {
+  margin-top: 16px;
+}
+
+.schedule-day-label {
+  margin: 0 0 6px;
+  color: var(--text-h);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.schedule-table {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.schedule-row {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 2fr) minmax(0, 1.2fr) 110px minmax(160px, auto);
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  font-size: 14px;
+}
+
+.schedule-row.no-doctor {
+  grid-template-columns: 84px minmax(0, 2.4fr) 110px minmax(160px, auto);
+}
+
+.schedule-row + .schedule-row {
+  border-top: 1px solid var(--border);
+}
+
+.schedule-row:not(.schedule-head):hover {
+  background: var(--accent-bg);
+}
+
+.schedule-head {
+  color: var(--text);
+  background: var(--code-bg);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.schedule-row.is-cancelled .schedule-time,
+.schedule-row.is-cancelled .schedule-person strong {
+  color: var(--text);
+  text-decoration: line-through;
+}
+
+.schedule-time {
+  color: var(--text-h);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.schedule-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.schedule-person-text {
+  display: grid;
+  min-width: 0;
+}
+
+.schedule-person-text strong,
+.schedule-person-text small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schedule-person-text strong {
+  color: var(--text-h);
+}
+
+.schedule-person-text small {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.schedule-doctor {
+  overflow: hidden;
+  color: var(--text-h);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--accent);
+  background: var(--accent-bg);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.schedule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+@media (max-width: 760px) {
+  .schedule-head {
+    display: none;
+  }
+
+  .schedule-row,
+  .schedule-row.no-doctor {
+    grid-template-columns: 64px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "time person status"
+      "time doctor doctor"
+      "actions actions actions";
+    row-gap: 6px;
+  }
+
+  .schedule-time { grid-area: time; align-self: start; }
+  .schedule-person { grid-area: person; }
+  .schedule-doctor { grid-area: doctor; font-size: 12px; }
+  .schedule-row > [role="cell"]:nth-last-child(2) { grid-area: status; }
+  .schedule-actions { grid-area: actions; justify-content: flex-start; }
+}
+
+/* ---- Wider workspace + roomier schedule ---- */
+
+.app {
+  width: min(100% - 32px, 1360px);
+}
+
+/* The booking form stays in view while scrolling a long schedule. */
+.appointment-dashboard.dashboard-grid > .form-panel {
+  position: sticky;
+  top: 16px;
+}
+
+/* Give names priority; keep time, status, and actions compact. */
+.schedule-row {
+  grid-template-columns:
+    76px minmax(180px, 2fr) minmax(130px, 1.2fr) 96px max-content;
+}
+
+.schedule-row.no-doctor {
+  grid-template-columns: 76px minmax(200px, 1fr) 96px max-content;
+}
+
+.schedule-actions .text-button {
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
+/* Below ~1100px the form and the schedule don't fit side by side. */
+@media (max-width: 1100px) {
+  .appointment-dashboard.dashboard-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .appointment-dashboard.dashboard-grid > .form-panel {
+    position: static;
+  }
+}
+
+@media (max-width: 760px) {
+  .schedule-row,
+  .schedule-row.no-doctor {
+    grid-template-columns: 64px minmax(0, 1fr) auto;
+  }
+}

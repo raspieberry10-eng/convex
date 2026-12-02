@@ -17,7 +17,6 @@ import type { Doc, Id } from "../convex/_generated/dataModel";
 import "./App.css";
 import {
   actionErrorMessage,
-  formatAppointmentDate,
   formatMessageDate,
   toLocalDateTimeInput,
   IDLE_NOTICE_KEY,
@@ -178,6 +177,84 @@ function authErrorMessage(code: string) {
     default:
       return "Authentication failed. Please try again.";
   }
+}
+
+function formatTime(timestamp: number) {
+  return new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(timestamp));
+}
+
+function initials(name: string) {
+  return (
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase())
+      .join("") || "?"
+  );
+}
+
+function startOfDay(timestamp: number) {
+  const date = new Date(timestamp);
+  date.setHours(0, 0, 0, 0);
+  return date.getTime();
+}
+
+/**
+ * Splits appointments into Upcoming (today onward, soonest first) and Past
+ * (most recent first), each grouped by calendar day.
+ */
+function groupAppointments<T extends { _id: string; scheduledAt: number }>(
+  appointments: T[],
+  now: number,
+) {
+  const today = startOfDay(now || Date.now());
+  const dayLabel = (dayStart: number) => {
+    const diff = Math.round((dayStart - today) / 86_400_000);
+    const date = new Intl.DateTimeFormat(undefined, {
+      weekday: "long",
+      month: "short",
+      day: "numeric",
+    }).format(new Date(dayStart));
+    if (diff === 0) return `Today · ${date}`;
+    if (diff === 1) return `Tomorrow · ${date}`;
+    if (diff === -1) return `Yesterday · ${date}`;
+    return date;
+  };
+  const bucket = (label: string, items: T[], ascending: boolean) => {
+    const sorted = [...items].sort((a, b) =>
+      ascending ? a.scheduledAt - b.scheduledAt : b.scheduledAt - a.scheduledAt,
+    );
+    const days: { key: string; label: string; items: T[] }[] = [];
+    for (const item of sorted) {
+      const dayStart = startOfDay(item.scheduledAt);
+      const key = String(dayStart);
+      let day = days[days.length - 1];
+      if (!day || day.key !== key) {
+        day = { key, label: dayLabel(dayStart), items: [] };
+        days.push(day);
+      }
+      // Within a day, always read top-to-bottom by time.
+      day.items.push(item);
+      day.items.sort((a, b) => a.scheduledAt - b.scheduledAt);
+    }
+    return { label, count: items.length, days };
+  };
+  return [
+    bucket(
+      "Upcoming",
+      appointments.filter((a) => a.scheduledAt >= today),
+      true,
+    ),
+    bucket(
+      "Past",
+      appointments.filter((a) => a.scheduledAt < today),
+      false,
+    ),
+  ].filter((group) => group.count > 0);
 }
 
 function App() {
@@ -981,7 +1058,13 @@ function Dashboard() {
 
       <main>
         {visibleSection === "appointments" ? (
-          <div className="dashboard-grid appointment-dashboard">
+          <div
+            className={
+              isAdmin || isPatient
+                ? "dashboard-grid appointment-dashboard"
+                : "appointment-dashboard"
+            }
+          >
             {(isAdmin || isPatient) && (
               <section
                 className="form-panel"
@@ -1178,107 +1261,171 @@ function Dashboard() {
                   No appointments match these filters.
                 </p>
               ) : (
-                <div className="appointment-list">
-                  {filteredAppointments?.map((appointment) => {
-                    const canEdit = isAdmin || isPatient;
-                    const canDelete =
-                      isAdmin ||
-                      (isPatient && appointment.status === "scheduled");
-                    return (
-                      <article
-                        className="appointment-card"
-                        key={appointment._id}
-                      >
-                        <div className="appointment-main">
-                          <div className="appointment-card-heading">
-                            <h3>{appointment.patientName}</h3>
-                            <span
-                              className={`status-badge status-${appointment.status}`}
-                            >
-                              {appointment.status}
-                            </span>
+                <div className="schedule">
+                  {groupAppointments(filteredAppointments ?? [], now).map(
+                    (bucket) => (
+                      <div className="schedule-bucket" key={bucket.label}>
+                        <h3 className="schedule-bucket-title">
+                          {bucket.label}
+                          <span>{bucket.count}</span>
+                        </h3>
+                        {bucket.days.map((day) => (
+                          <div className="schedule-day" key={day.key}>
+                            <p className="schedule-day-label">{day.label}</p>
+                            <div className="schedule-table" role="table">
+                              <div
+                                className={`schedule-row schedule-head${isDoctor ? " no-doctor" : ""}`}
+                                role="row"
+                              >
+                                <span role="columnheader">Time</span>
+                                <span role="columnheader">
+                                  {isPatient ? "Visit" : "Patient"}
+                                </span>
+                                {!isDoctor && (
+                                  <span role="columnheader">Doctor</span>
+                                )}
+                                <span role="columnheader">Status</span>
+                                <span role="columnheader">
+                                  <span className="visually-hidden">
+                                    Actions
+                                  </span>
+                                </span>
+                              </div>
+                              {day.items.map((appointment) => {
+                                const canEdit = isAdmin || isPatient;
+                                const canDelete =
+                                  isAdmin ||
+                                  (isPatient &&
+                                    appointment.status === "scheduled");
+                                const busy =
+                                  isSaving ||
+                                  deletingAppointmentId !== null ||
+                                  updatingAppointmentId !== null;
+                                return (
+                                  <div
+                                    className={`schedule-row${isDoctor ? " no-doctor" : ""}${appointment.status === "cancelled" ? " is-cancelled" : ""}`}
+                                    role="row"
+                                    key={appointment._id}
+                                  >
+                                    <span
+                                      className="schedule-time"
+                                      role="cell"
+                                    >
+                                      {formatTime(appointment.scheduledAt)}
+                                    </span>
+                                    <span
+                                      className="schedule-person"
+                                      role="cell"
+                                    >
+                                      {!isPatient && (
+                                        <span
+                                          className="avatar"
+                                          aria-hidden="true"
+                                        >
+                                          {initials(appointment.patientName)}
+                                        </span>
+                                      )}
+                                      <span className="schedule-person-text">
+                                        <strong>
+                                          {isPatient
+                                            ? appointment.reason
+                                            : appointment.patientName}
+                                        </strong>
+                                        <small>
+                                          {isPatient
+                                            ? `Dr. ${appointment.doctorName}`
+                                            : appointment.reason}
+                                        </small>
+                                      </span>
+                                    </span>
+                                    {!isDoctor && (
+                                      <span
+                                        className="schedule-doctor"
+                                        role="cell"
+                                      >
+                                        Dr. {appointment.doctorName}
+                                      </span>
+                                    )}
+                                    <span role="cell">
+                                      <span
+                                        className={`status-badge status-${appointment.status}`}
+                                      >
+                                        {appointment.status}
+                                      </span>
+                                    </span>
+                                    <span
+                                      className="schedule-actions"
+                                      role="cell"
+                                    >
+                                      {(isDoctor || isAdmin) &&
+                                        appointment.status === "scheduled" &&
+                                        appointment.scheduledAt <= now && (
+                                          <button
+                                            className="text-button"
+                                            type="button"
+                                            onClick={() =>
+                                              handleAppointmentStatusChange(
+                                                appointment,
+                                                "completed",
+                                              )
+                                            }
+                                            disabled={busy}
+                                          >
+                                            Complete
+                                          </button>
+                                        )}
+                                      {canEdit && (
+                                        <button
+                                          className="text-button"
+                                          type="button"
+                                          onClick={() =>
+                                            startEditingAppointment(appointment)
+                                          }
+                                          disabled={busy}
+                                        >
+                                          Edit
+                                        </button>
+                                      )}
+                                      {appointment.status === "scheduled" && (
+                                        <button
+                                          className="text-button delete-button"
+                                          type="button"
+                                          onClick={() =>
+                                            handleAppointmentStatusChange(
+                                              appointment,
+                                              "cancelled",
+                                            )
+                                          }
+                                          disabled={busy}
+                                        >
+                                          Cancel
+                                        </button>
+                                      )}
+                                      {canDelete && (
+                                        <button
+                                          className="text-button delete-button"
+                                          type="button"
+                                          onClick={() =>
+                                            handleDeleteAppointment(appointment)
+                                          }
+                                          disabled={busy}
+                                        >
+                                          {deletingAppointmentId ===
+                                          appointment._id
+                                            ? "Deleting…"
+                                            : "Delete"}
+                                        </button>
+                                      )}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
                           </div>
-                          <p className="appointment-date">
-                            {formatAppointmentDate(appointment.scheduledAt)}
-                          </p>
-                          <p className="appointment-doctor">
-                            With Dr. {appointment.doctorName}
-                          </p>
-                          <p className="appointment-reason">
-                            {appointment.reason}
-                          </p>
-                        </div>
-                        <div className="appointment-actions">
-                          {canEdit && (
-                            <button
-                              className="text-button"
-                              type="button"
-                              onClick={() =>
-                                startEditingAppointment(appointment)
-                              }
-                              disabled={
-                                isSaving ||
-                                deletingAppointmentId !== null ||
-                                updatingAppointmentId !== null
-                              }
-                            >
-                              Edit
-                            </button>
-                          )}
-                          {(isDoctor || isAdmin) &&
-                            appointment.status === "scheduled" &&
-                            appointment.scheduledAt <= now && (
-                              <button
-                                className="text-button"
-                                type="button"
-                                onClick={() =>
-                                  handleAppointmentStatusChange(
-                                    appointment,
-                                    "completed",
-                                  )
-                                }
-                                disabled={updatingAppointmentId !== null}
-                              >
-                                Complete
-                              </button>
-                            )}
-                          {(isPatient || isDoctor || isAdmin) &&
-                            appointment.status === "scheduled" && (
-                              <button
-                                className="text-button delete-button"
-                                type="button"
-                                onClick={() =>
-                                  handleAppointmentStatusChange(
-                                    appointment,
-                                    "cancelled",
-                                  )
-                                }
-                                disabled={updatingAppointmentId !== null}
-                              >
-                                Cancel visit
-                              </button>
-                            )}
-                          {canDelete && (
-                            <button
-                              className="text-button delete-button"
-                              type="button"
-                              onClick={() =>
-                                handleDeleteAppointment(appointment)
-                              }
-                              disabled={
-                                deletingAppointmentId !== null ||
-                                updatingAppointmentId !== null
-                              }
-                            >
-                              {deletingAppointmentId === appointment._id
-                                ? "Deleting…"
-                                : "Delete"}
-                            </button>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })}
+                        ))}
+                      </div>
+                    ),
+                  )}
                 </div>
               )}
             </section>
